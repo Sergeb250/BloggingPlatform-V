@@ -22,6 +22,9 @@ public class CacheConfig {
     public static final String POPULAR_POSTS = "popularPosts";
     public static final String TOP_RATED_POSTS = "topRatedPosts";
 
+    // Phase V: the dashboard statistics (StatsService), computed by one request at a time
+    public static final String STATS = "stats";
+
     @Bean
     public CacheManager cacheManager() {
         CaffeineCacheManager manager = new CaffeineCacheManager();
@@ -31,6 +34,7 @@ public class CacheConfig {
         manager.registerCustomCache(TAGS,            build(100,    Duration.ofHours(1)));
         manager.registerCustomCache(POPULAR_POSTS,   build(20,     Duration.ofSeconds(60)));
         manager.registerCustomCache(TOP_RATED_POSTS, build(50,     Duration.ofSeconds(60)));
+        manager.registerCustomCache(STATS,           build(1,      Duration.ofSeconds(30)));
 
         return manager;
     }

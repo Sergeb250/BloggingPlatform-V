@@ -17,6 +17,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.test.context.TestSecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
@@ -498,16 +500,26 @@ class ApiTest {
                 .andExpect(status().isConflict());
     }
 
+    // The stats controller is asynchronous: the first dispatch starts the work, the async dispatch writes the answer.
+    // Its queries run on other threads with their own connections, so they can't see this test's uncommitted rows:
+    // the exact counts are checked in StatsTest, with committed data.
     @Test
-    void stats_returnsCounts() throws Exception {
-        mockMvc.perform(get("/api/stats"))
+    void stats_isAsynchronous_andReturnsEveryCount() throws Exception {
+        MvcResult started = mockMvc.perform(get("/api/stats"))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        mockMvc.perform(asyncDispatch(started))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.message").value("Stats retrieved successfully"))
-                .andExpect(jsonPath("$.data.users").value(1))
-                .andExpect(jsonPath("$.data.posts").value(1))
-                .andExpect(jsonPath("$.data.publishedPosts").value(1))
-                .andExpect(jsonPath("$.data.draftPosts").value(0))
-                .andExpect(jsonPath("$.data.tags").value(1));
+                .andExpect(jsonPath("$.data.users").isNumber())
+                .andExpect(jsonPath("$.data.posts").isNumber())
+                .andExpect(jsonPath("$.data.publishedPosts").isNumber())
+                .andExpect(jsonPath("$.data.draftPosts").isNumber())
+                .andExpect(jsonPath("$.data.comments").isNumber())
+                .andExpect(jsonPath("$.data.reviews").isNumber())
+                .andExpect(jsonPath("$.data.tags").isNumber())
+                .andExpect(jsonPath("$.data.averageRating").isNumber());
     }
 
     @Test
@@ -588,7 +600,7 @@ class ApiTest {
 
         mockMvc.perform(get("/api/cache-stats"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(5))
+                .andExpect(jsonPath("$.data.length()").value(6))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].size").value(1))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].hits").value(2))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].misses").value(1));

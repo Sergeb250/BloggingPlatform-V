@@ -7,6 +7,7 @@ import com.blogPlatform.III.blog.security.monitor.AccessMonitorFilter;
 import com.blogPlatform.III.blog.security.oauth2.GoogleLoginHandler;
 import com.blogPlatform.III.blog.security.token.ActiveSessionRegistry;
 import com.blogPlatform.III.blog.security.token.TokenBlacklist;
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -72,6 +73,9 @@ public class SecurityConfig {
                         .authenticationEntryPoint(errorHandler)
                         .accessDeniedHandler(errorHandler))
                 .authorizeHttpRequests(auth -> auth
+                        // the second dispatch of an async controller (e.g. /api/stats) writes the answer of a request
+                        // that was already checked; the JWT filter doesn't run again for it (OncePerRequestFilter)
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.GET, PUBLIC_READS).permitAll()
                         .requestMatchers(OPEN).permitAll()

@@ -191,6 +191,7 @@ class CacheTest {
         assertCacheConfig(CacheConfig.TAGS, 100, Duration.ofHours(1));
         assertCacheConfig(CacheConfig.POPULAR_POSTS, 20, Duration.ofSeconds(60));
         assertCacheConfig(CacheConfig.TOP_RATED_POSTS, 50, Duration.ofSeconds(60));
+        assertCacheConfig(CacheConfig.STATS, 1, Duration.ofSeconds(30));
     }
 
     private void assertCacheConfig(String name, long maxEntries, Duration ttl) {

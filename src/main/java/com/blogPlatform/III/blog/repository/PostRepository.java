@@ -15,11 +15,22 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificationExecutor<Post> {
 
     long countByStatus(PostStatus status);
+
+    // all statuses in one query (one row per status) instead of one count query per status
+    @Query("SELECT p.status AS status, COUNT(p) AS total FROM Post p GROUP BY p.status")
+    List<StatusCount> countGroupedByStatus();
+
+    interface StatusCount {
+        PostStatus getStatus();
+
+        long getTotal();
+    }
 
     boolean existsByAuthorIdAndTitle(Long authorId, String title);
 

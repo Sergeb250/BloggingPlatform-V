@@ -26,6 +26,16 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     @Query("SELECT AVG(r.rating) FROM Review r")
     Double findAverageRating();
 
+    // count and average in one pass over the reviews
+    @Query("SELECT COUNT(r) AS total, AVG(r.rating) AS average FROM Review r")
+    ReviewTotals findTotals();
+
+    interface ReviewTotals {
+        long getTotal();
+
+        Double getAverage();
+    }
+
     // soft delete of many rows in one statement. An UPDATE on purpose: a JPQL "DELETE FROM Review"
     // would skip @SQLDelete and really remove the rows.
 
