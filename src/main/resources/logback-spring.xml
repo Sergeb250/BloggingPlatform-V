@@ -42,6 +42,35 @@
         </encoder>
     </appender>
 
+    <!-- Phase V: one line per request is written by a background thread (AsyncAppender), so request threads don't
+         queue on the file lock under load. discardingThreshold 0 + neverBlock false: no line is ever dropped; a
+         request waits only if 8192 lines are already queued. -->
+    <appender name="ASYNC_ACCESS" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <neverBlock>false</neverBlock>
+        <appender-ref ref="ACCESS_FILE"/>
+    </appender>
+
+    <!-- runtime metrics every minute (logger "METRICS", see MetricsReporter): throughput, latency, CPU, heap,
+         threads, database connections -->
+    <appender name="METRICS_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/metrics.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.TimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/metrics-%d{yyyy-MM-dd}.log</fileNamePattern>
+            <maxHistory>${KEEP_DAYS}</maxHistory>
+            <totalSizeCap>${TOTAL_SIZE_CAP}</totalSizeCap>
+            <cleanHistoryOnStart>true</cleanHistoryOnStart>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <logger name="METRICS" level="INFO" additivity="false">
+        <appender-ref ref="METRICS_FILE"/>
+    </logger>
+
     <!-- security events also go to the console (additivity stays on), so a developer sees them while working -->
     <logger name="SECURITY" level="INFO">
         <appender-ref ref="SECURITY_FILE"/>
@@ -49,7 +78,7 @@
 
     <!-- requests go to their file only: one console line per request would bury everything else -->
     <logger name="ACCESS" level="INFO" additivity="false">
-        <appender-ref ref="ACCESS_FILE"/>
+        <appender-ref ref="ASYNC_ACCESS"/>
     </logger>
 
     <root level="INFO">

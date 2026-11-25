@@ -1,5 +1,6 @@
 package com.blogPlatform.III.blog;
 
+import ch.qos.logback.classic.AsyncAppender;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -124,15 +125,19 @@ class SecurityEventsTest {
 
     @Test
     void bothLogFiles_rollEveryDay_andKeepThirtyDays() {
-        assertRetention(securityLog, "SECURITY_FILE", "logs/security-%d{yyyy-MM-dd}.log");
+        assertRetention((RollingFileAppender<ILoggingEvent>) securityLog.getAppender("SECURITY_FILE"),
+                "logs/security-%d{yyyy-MM-dd}.log");
         Logger accessLog = (Logger) LoggerFactory.getLogger("ACCESS");
-        assertRetention(accessLog, "ACCESS_FILE", "logs/access-%d{yyyy-MM-dd}.log");
+        // Phase V: the access file is written by a background thread, behind an AsyncAppender
+        AsyncAppender async = (AsyncAppender) accessLog.getAppender("ASYNC_ACCESS");
+        assertEquals(0, async.getDiscardingThreshold(), "no request line is ever dropped");
+        assertRetention((RollingFileAppender<ILoggingEvent>) async.getAppender("ACCESS_FILE"),
+                "logs/access-%d{yyyy-MM-dd}.log");
         assertFalse(accessLog.isAdditive(), "requests stay out of the console");
     }
 
     // the retention policy of logback-spring.xml, as logback loaded it
-    private static void assertRetention(Logger logger, String appenderName, String fileNamePattern) {
-        RollingFileAppender<ILoggingEvent> file = (RollingFileAppender<ILoggingEvent>) logger.getAppender(appenderName);
+    private static void assertRetention(RollingFileAppender<ILoggingEvent> file, String fileNamePattern) {
         TimeBasedRollingPolicy<?> policy = (TimeBasedRollingPolicy<?>) file.getRollingPolicy();
         assertEquals(fileNamePattern, policy.getFileNamePattern());
         assertEquals(30, policy.getMaxHistory());
