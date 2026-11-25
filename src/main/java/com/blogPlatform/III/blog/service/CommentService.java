@@ -9,11 +9,13 @@ import com.blogPlatform.III.blog.entity.Comment;
 import com.blogPlatform.III.blog.entity.Post;
 import com.blogPlatform.III.blog.entity.User;
 import com.blogPlatform.III.blog.exception.ResourceNotFoundException;
+import com.blogPlatform.III.blog.notification.CommentAddedEvent;
 import com.blogPlatform.III.blog.repository.CommentRepository;
 import com.blogPlatform.III.blog.repository.PostRepository;
 import com.blogPlatform.III.blog.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
@@ -28,7 +30,9 @@ public class CommentService {
     private final CommentRepository commentRepository;
     private final PostRepository postRepository;
     private final UserRepository userRepository;
+    private final ApplicationEventPublisher events;
 
+    // The event is handled after the commit: the post author's notification (async).
     @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true)
     @Transactional
     public CommentResponse add(Long postId, Long userId, CommentRequest request) {
@@ -39,7 +43,11 @@ public class CommentService {
         comment.setPost(post);
         comment.setUser(user);
         comment.setContent(request.content());
-        return CommentResponse.from(commentRepository.save(comment));
+        Comment saved = commentRepository.save(comment);
+
+        events.publishEvent(new CommentAddedEvent(post.getId(), post.getTitle(), post.getAuthor().getId(),
+                saved.getId(), user.getId(), user.getUsername()));
+        return CommentResponse.from(saved);
     }
 
     public PageResponse<CommentResponse> getByPost(Long postId, Pageable pageable) {
