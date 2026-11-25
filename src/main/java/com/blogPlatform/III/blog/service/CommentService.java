@@ -32,7 +32,7 @@ public class CommentService {
     private final UserRepository userRepository;
     private final ApplicationEventPublisher events;
 
-    // The event is handled after the commit: the post author's notification (async).
+    // The event is handled after the commit: the post author's notification (async) and the trending index.
     @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true)
     @Transactional
     public CommentResponse add(Long postId, Long userId, CommentRequest request) {

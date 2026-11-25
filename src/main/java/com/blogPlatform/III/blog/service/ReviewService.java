@@ -47,7 +47,7 @@ public class ReviewService {
         review.setReviewText(request.reviewText());
         Review saved = reviewRepository.save(review);
 
-        // handled after the commit: the author's notification (async)
+        // handled after the commit: the author's notification (async) and the trending index
         events.publishEvent(new ReviewAddedEvent(post.getId(), post.getTitle(), post.getAuthor().getId(),
                 saved.getId(), user.getId(), user.getUsername(), saved.getRating()));
         return ReviewResponse.from(saved);

@@ -1,5 +1,7 @@
 package com.blogPlatform.III.blog.controller;
 
+import com.blogPlatform.III.blog.activity.PostViewCounter;
+import com.blogPlatform.III.blog.activity.TrendingService;
 import com.blogPlatform.III.blog.dto.request.*;
 import com.blogPlatform.III.blog.dto.response.*;
 import com.blogPlatform.III.blog.exception.ContentRejectedException;
@@ -22,6 +24,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
+
 @Tag(name = "Posts", description = "Create, read, filter, search, update and delete blog posts")
 @RestController
 @RequestMapping("/api/posts")
@@ -29,6 +33,8 @@ import org.springframework.web.bind.annotation.*;
 public class PostController {
 
     private final PostService postService;
+    private final PostViewCounter viewCounter;
+    private final TrendingService trending;
 
     @Operation(summary = "Create a post (AUTHOR, ADMIN)",
             description = "The author is the logged-in user (from the token). "
@@ -115,10 +121,31 @@ public class PostController {
         return ApiResponse.ok("Popular posts retrieved successfully", postService.getPopular(pageable));
     }
 
-    @Operation(summary = "Get one post", description = "Cached. 400: id is not a positive number. 404: post not found.")
+    @Operation(summary = "Trending posts",
+            description = "Most active posts right now: views, comments (x5) and reviews (x3) counted in memory since "
+                    + "the app started, recent activity weighing more. Picked with a min-heap (top k). limit: 1-50.")
+    @GetMapping("/trending")
+    public ResponseEntity<ApiResponse<List<TrendingPostResponse>>> getTrending(
+            @Parameter(description = "how many posts (1-50)", example = "10")
+            @RequestParam(defaultValue = "10") @Min(1) @Max(50) int limit) {
+        return ApiResponse.ok("Trending posts retrieved successfully", trending.top(limit));
+    }
+
+    @Operation(summary = "Get one post",
+            description = "Cached. Counts a view (in memory, written to the database every few seconds). "
+                    + "400: id is not a positive number. 404: post not found.")
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<PostResponse>> getById(@PathVariable @Positive Long id) {
-        return ApiResponse.ok("Post retrieved successfully", postService.getById(id));
+        PostResponse post = postService.getById(id);   // a missing post is a 404 before any view is counted
+        viewCounter.record(id);
+        trending.recordView(id);
+        return ApiResponse.ok("Post retrieved successfully", post);
+    }
+
+    @Operation(summary = "View count of a post", description = "404: post not found.")
+    @GetMapping("/{id}/views")
+    public ResponseEntity<ApiResponse<PostViewsResponse>> getViews(@PathVariable @Positive Long id) {
+        return ApiResponse.ok("Post views retrieved successfully", postService.getViews(id));
     }
 
     @Operation(summary = "Update a post (its AUTHOR, ADMIN)",
