@@ -22,8 +22,16 @@ public class CacheConfig {
     public static final String POPULAR_POSTS = "popularPosts";
     public static final String TOP_RATED_POSTS = "topRatedPosts";
 
-    // Phase V: the dashboard statistics (StatsService), computed by one request at a time
+    // Phase V: the hot reads that needed a database connection on every call (bottleneck B4 of the baseline).
+    // Short lifetimes: a list may be up to this old; every write that changes it also empties it.
+    public static final String POST_LIST = "postList";
+    public static final String POST_SUMMARIES = "postSummaries";
+    public static final String POST_SEARCH = "postSearch";
+    public static final String POST_COMMENTS = "postComments";
     public static final String STATS = "stats";
+
+    // the caches that hold post lists with author names, tags or comment counts
+    public static final String[] POST_PAGES = {POST_LIST, POST_SUMMARIES, POST_SEARCH};
 
     @Bean
     public CacheManager cacheManager() {
@@ -34,6 +42,10 @@ public class CacheConfig {
         manager.registerCustomCache(TAGS,            build(100,    Duration.ofHours(1)));
         manager.registerCustomCache(POPULAR_POSTS,   build(20,     Duration.ofSeconds(60)));
         manager.registerCustomCache(TOP_RATED_POSTS, build(50,     Duration.ofSeconds(60)));
+        manager.registerCustomCache(POST_LIST,       build(1_000,  Duration.ofSeconds(30)));
+        manager.registerCustomCache(POST_SUMMARIES,  build(200,    Duration.ofSeconds(30)));
+        manager.registerCustomCache(POST_SEARCH,     build(1_000,  Duration.ofSeconds(60)));
+        manager.registerCustomCache(POST_COMMENTS,   build(2_000,  Duration.ofSeconds(60)));
         manager.registerCustomCache(STATS,           build(1,      Duration.ofSeconds(30)));
 
         return manager;

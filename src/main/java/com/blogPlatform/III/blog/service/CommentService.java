@@ -15,6 +15,8 @@ import com.blogPlatform.III.blog.repository.PostRepository;
 import com.blogPlatform.III.blog.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -32,8 +34,11 @@ public class CommentService {
     private final UserRepository userRepository;
     private final ApplicationEventPublisher events;
 
+    // A new comment changes the popular ranking, the comment pages and the comment counts of the summaries.
     // The event is handled after the commit: the post author's notification (async) and the trending index.
-    @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
+            @CacheEvict(cacheNames = {CacheConfig.POST_COMMENTS, CacheConfig.POST_SUMMARIES}, allEntries = true)})
     @Transactional
     public CommentResponse add(Long postId, Long userId, CommentRequest request) {
         Post post = postRepository.findOrThrow(postId);
@@ -50,6 +55,7 @@ public class CommentService {
         return CommentResponse.from(saved);
     }
 
+    @Cacheable(cacheNames = CacheConfig.POST_COMMENTS, sync = true)
     public PageResponse<CommentResponse> getByPost(Long postId, Pageable pageable) {
         postRepository.requireExists(postId);
 
@@ -62,6 +68,7 @@ public class CommentService {
         return commentRepository.countByPostId(postId);
     }
 
+    @CacheEvict(cacheNames = CacheConfig.POST_COMMENTS, allEntries = true)
     @Transactional
     public CommentResponse update(Long postId, Long commentId, CommentUpdateRequest request) {
         Comment comment = findComment(postId, commentId);
@@ -74,7 +81,9 @@ public class CommentService {
         return CommentResponse.from(commentRepository.saveAndFlush(comment));
     }
 
-    @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true)
+    @Caching(evict = {
+            @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
+            @CacheEvict(cacheNames = {CacheConfig.POST_COMMENTS, CacheConfig.POST_SUMMARIES}, allEntries = true)})
     @Transactional
     public void delete(Long postId, Long commentId) {
         Comment comment = findComment(postId, commentId);

@@ -58,9 +58,11 @@ public class TagService {
         return PageResponse.from(tagRepository.findTagUsage(pageable));
     }
 
+    // posts show their tag names, also in the cached post lists
     @Caching(evict = {
             @CacheEvict(cacheNames = CacheConfig.TAGS, allEntries = true),
-            @CacheEvict(cacheNames = CacheConfig.POSTS, allEntries = true)})
+            @CacheEvict(cacheNames = {CacheConfig.POSTS, CacheConfig.POST_LIST, CacheConfig.POST_SEARCH},
+                    allEntries = true)})
     @Transactional
     public void delete(Long id) {
         if (!tagRepository.existsById(id)) {

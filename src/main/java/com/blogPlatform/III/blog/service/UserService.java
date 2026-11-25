@@ -71,9 +71,11 @@ public class UserService {
         return UserResponse.from(user);
     }
 
+    // the username is also shown in cached posts, post lists and comment pages
     @Caching(
             put = @CachePut(cacheNames = CacheConfig.USERS, key = "#id"),
-            evict = @CacheEvict(cacheNames = CacheConfig.POSTS, allEntries = true))
+            evict = @CacheEvict(cacheNames = {CacheConfig.POSTS, CacheConfig.POST_LIST, CacheConfig.POST_SUMMARIES,
+                    CacheConfig.POST_SEARCH, CacheConfig.POST_COMMENTS}, allEntries = true))
     @Transactional
     public UserResponse update(Long id, UserRequest request) {
         User user = userRepository.findOrThrow(id);

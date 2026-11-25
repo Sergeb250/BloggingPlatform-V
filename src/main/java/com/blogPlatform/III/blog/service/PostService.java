@@ -47,7 +47,9 @@ public class PostService {
 
     @Caching(evict = {
             @CacheEvict(cacheNames = CacheConfig.TAGS, allEntries = true),
-            @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true)})
+            @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
+            @CacheEvict(cacheNames = {CacheConfig.POST_LIST, CacheConfig.POST_SUMMARIES, CacheConfig.POST_SEARCH},
+                    allEntries = true)})
     @Transactional(rollbackFor = ContentRejectedException.class)
     public PostResponse create(Long authorId, PostRequest request) throws ContentRejectedException {
         User author = userRepository.findOrThrow(authorId);
@@ -65,6 +67,9 @@ public class PostService {
         return PostResponse.from(saved);
     }
 
+    // sync = true on every hot cache: when an entry is missing under load, one caller computes it and the others
+    // wait for that result, instead of all running the same query at once (the cache stampede of bottleneck B3)
+    @Cacheable(cacheNames = CacheConfig.POST_LIST, sync = true)
     public PageResponse<PostResponse> search(PostFilter filter, Pageable pageable) {
 
         Specification<Post> spec = Specification.unrestricted();
@@ -108,7 +113,7 @@ public class PostService {
         return new CursorPageResponse<>(content, size, window.hasNext(), nextCursor);
     }
 
-    @Cacheable(cacheNames = CacheConfig.POSTS, key = "#id")
+    @Cacheable(cacheNames = CacheConfig.POSTS, key = "#id", sync = true)
     public PostResponse getById(Long id) {
         return PostResponse.from(postRepository.findOrThrow(id));
     }
@@ -120,22 +125,26 @@ public class PostService {
         return new PostViewsResponse(id, stored + viewCounter.pending(id));
     }
 
+    // MySQL compares FULLTEXT words without case, so "Docker" and "docker" share one entry
+    @Cacheable(cacheNames = CacheConfig.POST_SEARCH, key = "#keyword.toLowerCase() + '|' + #pageable", sync = true)
     public PageResponse<PostResponse> searchByKeyword(String keyword, Pageable pageable) {
         Page<Post> page = postRepository.searchFullText(keyword, pageable);
         return PageResponse.from(page.map(PostResponse::from));
     }
 
     @Cacheable(cacheNames = CacheConfig.TOP_RATED_POSTS,
-            key = "#minRating + '-' + #pageable.pageNumber + '-' + #pageable.pageSize")
+            key = "#minRating + '-' + #pageable.pageNumber + '-' + #pageable.pageSize", sync = true)
     public PageResponse<PostRatingDto> getTopRated(double minRating, Pageable pageable) {
         return PageResponse.from(postRepository.findTopRated(minRating, pageable));
     }
 
+    @Cacheable(cacheNames = CacheConfig.POST_SUMMARIES, sync = true)
     public PageResponse<PostSummaryDto> getSummaries(Pageable pageable) {
         return PageResponse.from(postRepository.findSummaries(pageable));
     }
 
-    @Cacheable(cacheNames = CacheConfig.POPULAR_POSTS, key = "#pageable.pageNumber + '-' + #pageable.pageSize")
+    @Cacheable(cacheNames = CacheConfig.POPULAR_POSTS, key = "#pageable.pageNumber + '-' + #pageable.pageSize",
+            sync = true)
     public PageResponse<PopularPostResponse> getPopular(Pageable pageable) {
         return PageResponse.from(postRepository.findPopular(pageable).map(PopularPostResponse::from));
     }
@@ -145,7 +154,9 @@ public class PostService {
             evict = {
                     @CacheEvict(cacheNames = CacheConfig.TAGS, allEntries = true),
                     @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
-                    @CacheEvict(cacheNames = CacheConfig.TOP_RATED_POSTS, allEntries = true)})
+                    @CacheEvict(cacheNames = CacheConfig.TOP_RATED_POSTS, allEntries = true),
+                    @CacheEvict(cacheNames = {CacheConfig.POST_LIST, CacheConfig.POST_SUMMARIES,
+                            CacheConfig.POST_SEARCH}, allEntries = true)})
     @Transactional(rollbackFor = ContentRejectedException.class)
     public PostResponse update(Long id, PostUpdateRequest request) throws ContentRejectedException {
         Post post = postRepository.findOrThrow(id);
@@ -167,7 +178,10 @@ public class PostService {
 
     @Caching(
             put = @CachePut(cacheNames = CacheConfig.POSTS, key = "#id"),
-            evict = @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true))
+            evict = {
+                    @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
+                    @CacheEvict(cacheNames = {CacheConfig.POST_LIST, CacheConfig.POST_SUMMARIES,
+                            CacheConfig.POST_SEARCH}, allEntries = true)})
     @Transactional
     public PostResponse publish(Long id) {
         int updatedRows = postRepository.updateStatus(id, PostStatus.PUBLISHED, LocalDateTime.now());
@@ -180,7 +194,9 @@ public class PostService {
     @Caching(evict = {
             @CacheEvict(cacheNames = CacheConfig.POSTS, key = "#id"),
             @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
-            @CacheEvict(cacheNames = CacheConfig.TOP_RATED_POSTS, allEntries = true)})
+            @CacheEvict(cacheNames = CacheConfig.TOP_RATED_POSTS, allEntries = true),
+            @CacheEvict(cacheNames = {CacheConfig.POST_LIST, CacheConfig.POST_SUMMARIES, CacheConfig.POST_SEARCH,
+                    CacheConfig.POST_COMMENTS}, allEntries = true)})
     @Transactional
     public void delete(Long id) {
         Post post = postRepository.findOrThrow(id);

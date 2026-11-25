@@ -600,7 +600,7 @@ class ApiTest {
 
         mockMvc.perform(get("/api/cache-stats"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.length()").value(6))
+                .andExpect(jsonPath("$.data.length()").value(10))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].size").value(1))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].hits").value(2))
                 .andExpect(jsonPath("$.data[?(@.name == 'posts')].misses").value(1));

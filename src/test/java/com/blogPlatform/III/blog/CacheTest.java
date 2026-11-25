@@ -42,6 +42,7 @@ class CacheTest {
     @Autowired UserService userService;
     @Autowired TagService tagService;
     @Autowired ReviewService reviewService;
+    @Autowired CommentService commentService;
     @Autowired UserRepository userRepository;
     @Autowired PostRepository postRepository;
     @Autowired TagRepository tagRepository;
@@ -185,12 +186,45 @@ class CacheTest {
     }
 
     @Test
+    void commentPages_areCached_andANewCommentEmptiesThem() throws Exception {
+        commentService.add(post.getId(), author.getId(), new CommentRequest("First"));
+        assertEquals(1, commentService.getByPost(post.getId(), FIRST_10).totalElements());
+
+        statistics.clear();
+        commentService.getByPost(post.getId(), FIRST_10);
+        assertEquals(0, statistics.getPrepareStatementCount());
+
+        commentService.add(post.getId(), author.getId(), new CommentRequest("Second"));
+        assertEquals(2, commentService.getByPost(post.getId(), FIRST_10).totalElements());
+    }
+
+    @Test
+    void postListAndSummaries_areCached_andANewPostEmptiesThem() throws Exception {
+        PostFilter noFilter = new PostFilter(null, null, null, null, null, null);
+        assertEquals(1, postService.search(noFilter, FIRST_10).totalElements());
+        assertEquals(1, postService.getSummaries(FIRST_10).totalElements());
+
+        statistics.clear();
+        postService.search(noFilter, FIRST_10);
+        postService.getSummaries(FIRST_10);
+        assertEquals(0, statistics.getPrepareStatementCount());
+
+        postService.create(author.getId(), new PostRequest("Second post", "Text", PostStatus.PUBLISHED, null));
+        assertEquals(2, postService.search(noFilter, FIRST_10).totalElements());
+        assertEquals(2, postService.getSummaries(FIRST_10).totalElements());
+    }
+
+    @Test
     void everyCacheHasItsOwnSizeAndTtl() {
         assertCacheConfig(CacheConfig.POSTS, 10_000, Duration.ofMinutes(10));
         assertCacheConfig(CacheConfig.USERS, 5_000, Duration.ofMinutes(30));
         assertCacheConfig(CacheConfig.TAGS, 100, Duration.ofHours(1));
         assertCacheConfig(CacheConfig.POPULAR_POSTS, 20, Duration.ofSeconds(60));
         assertCacheConfig(CacheConfig.TOP_RATED_POSTS, 50, Duration.ofSeconds(60));
+        assertCacheConfig(CacheConfig.POST_LIST, 1_000, Duration.ofSeconds(30));
+        assertCacheConfig(CacheConfig.POST_SUMMARIES, 200, Duration.ofSeconds(30));
+        assertCacheConfig(CacheConfig.POST_SEARCH, 1_000, Duration.ofSeconds(60));
+        assertCacheConfig(CacheConfig.POST_COMMENTS, 2_000, Duration.ofSeconds(60));
         assertCacheConfig(CacheConfig.STATS, 1, Duration.ofSeconds(30));
     }
 
