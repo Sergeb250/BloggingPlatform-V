@@ -77,7 +77,7 @@ class SoftDeleteTest {
     }
 
     @Test
-    void deletePost_keepsTheRows_butEveryReadSkipsThem() {
+    void deletePost_keepsTheRows_butEveryReadSkipsThem() throws Exception {
         CommentResponse comment = commentService.add(post.id(), reader.id(), new CommentRequest("Nice"));
         ReviewResponse review = reviewService.add(post.id(), reader.id(), new ReviewRequest(5, null));
         assertEquals(1, postService.searchByKeyword("zebra", FIRST_PAGE).totalElements());
@@ -239,7 +239,7 @@ class SoftDeleteTest {
     }
 
     @Test
-    void deleteComment_keepsTheRow_andTheCountDrops() {
+    void deleteComment_keepsTheRow_andTheCountDrops() throws Exception {
         CommentResponse comment = commentService.add(post.id(), reader.id(), new CommentRequest("typo"));
 
         commentService.delete(post.id(), comment.id());

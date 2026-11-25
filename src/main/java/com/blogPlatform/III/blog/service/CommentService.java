@@ -8,6 +8,7 @@ import com.blogPlatform.III.blog.dto.response.PageResponse;
 import com.blogPlatform.III.blog.entity.Comment;
 import com.blogPlatform.III.blog.entity.Post;
 import com.blogPlatform.III.blog.entity.User;
+import com.blogPlatform.III.blog.exception.ContentRejectedException;
 import com.blogPlatform.III.blog.exception.ResourceNotFoundException;
 import com.blogPlatform.III.blog.notification.CommentAddedEvent;
 import com.blogPlatform.III.blog.repository.CommentRepository;
@@ -32,6 +33,7 @@ public class CommentService {
     private final CommentRepository commentRepository;
     private final PostRepository postRepository;
     private final UserRepository userRepository;
+    private final ContentModerator contentModerator;
     private final ApplicationEventPublisher events;
 
     // A new comment changes the popular ranking, the comment pages and the comment counts of the summaries.
@@ -40,7 +42,9 @@ public class CommentService {
             @CacheEvict(cacheNames = CacheConfig.POPULAR_POSTS, allEntries = true),
             @CacheEvict(cacheNames = {CacheConfig.POST_COMMENTS, CacheConfig.POST_SUMMARIES}, allEntries = true)})
     @Transactional
-    public CommentResponse add(Long postId, Long userId, CommentRequest request) {
+    public CommentResponse add(Long postId, Long userId, CommentRequest request) throws ContentRejectedException {
+        contentModerator.checkComment(request.content());
+
         Post post = postRepository.findOrThrow(postId);
         User user = userRepository.findOrThrow(userId);
 
@@ -70,7 +74,9 @@ public class CommentService {
 
     @CacheEvict(cacheNames = CacheConfig.POST_COMMENTS, allEntries = true)
     @Transactional
-    public CommentResponse update(Long postId, Long commentId, CommentUpdateRequest request) {
+    public CommentResponse update(Long postId, Long commentId, CommentUpdateRequest request)
+            throws ContentRejectedException {
+        contentModerator.checkComment(request.content());
         Comment comment = findComment(postId, commentId);
 
         if (!comment.getVersion().equals(request.version())) {
