@@ -1,0 +1,287 @@
+{
+  "info": {
+    "name": "Blogging Platform V - performance baseline",
+    "description": "Phase V, user story 1.1: the requests used to measure the baseline (post retrieval, comment loading, analytics).\n\nHow to run:\n1. Start the app with Run (not Debug) on blog_db. baseUrl is http://localhost:8080.\n2. Run the folder \"0 Setup\" once (Run folder -> Functional). It logs in as a seeded user and picks the posts to test.\n3. Run the folder \"1 Baseline\" with Run folder -> Performance: virtual users 10, then 50, then 100; duration 2 minutes; load profile Ramp up. Write down, per request: average and p90 response time, requests per second, error rate.\n4. Watch the app in VisualVM during each run (Monitor, Sampler -> CPU, Threads).\n\nThe token lasts 60 minutes: if /api/stats starts to answer 401, run \"0 Setup\" again.\nSeeded users: perfuser1 ... perfuser1000, password password123 (local test data only).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "0 Setup",
+      "description": "Run once before the baseline: saves token, busyPostId and postId in the collection variables.",
+      "item": [
+        {
+          "name": "Log in as a seeded user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const token = pm.response.json().data.accessToken;",
+                  "pm.test('token received', () => pm.expect(token).to.be.a('string').and.not.empty);",
+                  "pm.collectionVariables.set('token', token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{username}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "Pick a busy post (most comments)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const top = pm.response.json().data.content[0];",
+                  "pm.test('a popular post exists', () => pm.expect(top.postId).to.be.a('number'));",
+                  "pm.collectionVariables.set('busyPostId', top.postId);",
+                  "console.log('busyPostId', top.postId, 'comments', top.commentCount);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/popular?page=0&size=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "popular"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "1" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pick a normal post",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const post = pm.response.json().data.content[0];",
+                  "pm.test('a post exists', () => pm.expect(post.id).to.be.a('number'));",
+                  "pm.collectionVariables.set('postId', post.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts?page=0&size=1",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "1" }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 Baseline",
+      "description": "Run this folder with the Performance runner. Every request checks only that it answered 200, so the numbers are not affected by the tests.",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Post list (page 1, newest first)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Feed (cursor, first page)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/feed?size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "feed"],
+              "query": [{ "key": "size", "value": "20" }]
+            }
+          }
+        },
+        {
+          "name": "One post by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/{{postId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "{{postId}}"]
+            }
+          }
+        },
+        {
+          "name": "Popular posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/popular?page=0&size=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "popular"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Top-rated posts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/top-rated?minRating=4&page=0&size=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "top-rated"],
+              "query": [
+                { "key": "minRating", "value": "4" },
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Post summaries (with comment counts)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/summaries?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "summaries"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Full-text search",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/search?keyword={{searchKeyword}}&page=0&size=10",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "search"],
+              "query": [
+                { "key": "keyword", "value": "{{searchKeyword}}" },
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Comments of a busy post (first page)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/{{busyPostId}}/comments?page=0&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "{{busyPostId}}", "comments"],
+              "query": [
+                { "key": "page", "value": "0" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Comments of a busy post (deep page 50)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/posts/{{busyPostId}}/comments?page=50&size=20",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "posts", "{{busyPostId}}", "comments"],
+              "query": [
+                { "key": "page", "value": "50" },
+                { "key": "size", "value": "20" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Blog statistics (analytics)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stats",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "stats"]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "username", "value": "perfuser1" },
+    { "key": "password", "value": "password123" },
+    { "key": "searchKeyword", "value": "docker" },
+    { "key": "token", "value": "" },
+    { "key": "postId", "value": "" },
+    { "key": "busyPostId", "value": "" }
+  ]
+}

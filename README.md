@@ -1,8 +1,14 @@
-# Blogging Platform API – Phase IV (Security)
+# Blogging Platform API – Phase V (Performance)
 
 A REST API for a blogging platform: users write posts, add tags, comment and review.
 
-Phase IV makes it **secure and production-ready**: Spring Security with **JWT** login, **Google OAuth2** login,
+Phase V makes it **fast under load**, measured before and after: profiling with **VisualVM**, **JMeter** load tests
+(100 / 500 / 1,000 users), **asynchronous** work (`CompletableFuture`, `@Async`, tuned thread pools), **thread-safe**
+structures (`ConcurrentHashMap`, `LongAdder`, `CopyOnWriteArrayList`, `synchronized`), **caching without stampedes**,
+DSA improvements (a top-k **min-heap**, a `HashSet` word walk, parallel streams) and **runtime metrics** (Actuator,
+Micrometer, `logs/metrics.log`). Reports: [`Docs/perf`](Docs/perf).
+
+Phase IV made it **secure and production-ready**: Spring Security with **JWT** login, **Google OAuth2** login,
 **role-based access** (`ADMIN`, `AUTHOR`, `READER`), **CORS**, a reasoned **CSRF** setup, **BCrypt** passwords, a
 **token blacklist** (Caffeine cache) and session registry (hash maps), **brute-force protection** and a **security event log**.
 The data layer of Phase III (JPA queries, paging, transactions, caching, soft delete) is unchanged underneath.
@@ -14,13 +20,36 @@ The data layer of Phase III (JPA queries, paging, transactions, caching, soft de
 | Database | MySQL 8 |
 | Cache | Spring Cache + Caffeine (in memory) |
 | API docs | springdoc OpenAPI 3 + Swagger UI (with a JWT "Authorize" button) |
-| Other | Bean Validation, Spring AOP, Lombok, Logback |
+| Other | Bean Validation, Spring AOP, Lombok, Logback, Spring Boot Actuator + Micrometer |
+| Performance tools | Apache JMeter 5.6.3 (load), VisualVM 2.2.1 (profiling over JMX), `jcmd` (thread dumps) |
 
-Database design: [`Docs/erd.png`](Docs/erd.png) · How it was built, phase by phase: [`phases.md`](phases.md)
+Database design: [`Docs/erd.png`](Docs/erd.png) · How it was built, phase by phase: [`phases.md`](phases.md) ·
+Performance reports: [baseline](Docs/perf/baseline-report.html), [before / after](Docs/perf/final-report.html) ·
+Each phase explained code by code: [`Docs/explained`](Docs/explained/README.md) ·
+Commit history and conventions: [section 11](#11-commits-and-history)
 
 ---
 
 ## 1. Features
+
+**Performance (Phase V)**
+- **Async statistics:** `GET /api/stats` is an asynchronous controller (`CompletableFuture`); its 5 independent
+  queries run in parallel on a bounded pool and the result is cached 30 s with one computation at a time.
+- **Async notifications:** a new comment or review notifies the post's author **after the commit**, on a notification
+  pool (`@Async` + `@TransactionalEventListener`); the request never waits for the delivery. `GET /api/notifications`.
+- **Thread pools:** three bounded pools (analytics, notifications, async web), back-pressure when full
+  (`CallerRunsPolicy`), graceful shutdown; sizes in `application.properties`, chosen from measurements.
+- **Thread-safe structures:** post views counted in `ConcurrentHashMap` + `LongAdder` and written in one batch every 5 s;
+  a per-user notification inbox (`synchronized` add-and-trim); notification channels in a `CopyOnWriteArrayList`.
+- **No cache stampede:** every hot cache uses `sync = true` (one request computes a missing entry, the others wait for
+  it); post lists, summaries, search and comment pages are cached for 30–60 s and emptied by the writes that change them.
+- **Trending posts:** `GET /api/posts/trending`, from an in-memory activity index; the top k with a **min-heap**
+  (O(n log k)). `GET /api/posts/{id}/views`.
+- **Moderation:** comments are moderated too; whole words only; the algorithm is picked by the size of the word list
+  (vectorized scan below 100 words, a `HashSet` walk above).
+- **Metrics:** Actuator + Micrometer (`/actuator/health` public, `/actuator/metrics` ADMIN), request percentiles,
+  thread-pool, connection-pool and cache metrics, a timer per service method, one summary line per minute in
+  `logs/metrics.log`; access logging moved off the request thread (`AsyncAppender`).
 
 **Security (Phase IV)**
 - **JWT login:** `POST /api/auth/login` returns a token signed with HMAC-SHA256 (claims `sub`, `uid`, `roles`, `iat`,
@@ -490,18 +519,125 @@ The caches are set up in [`config/CacheConfig.java`](src/main/java/com/blogPlatf
 | `tags` | one page of tags | `page-size-sort` | 100 | 1 h |
 | `popularPosts` | one page of popular posts | `page-size` | 20 | 60 s |
 | `topRatedPosts` | one page of top-rated posts | `minRating-page-size` | 50 | 60 s |
+| `postList` (Phase V) | one page of the filtered post list | filter + page | 1,000 | 30 s |
+| `postSummaries` (Phase V) | one page of summaries | page | 200 | 30 s |
+| `postSearch` (Phase V) | one page of full-text results | keyword (any case) + page | 1,000 | 60 s |
+| `postComments` (Phase V) | one page of a post's comments | post id + page | 2,000 | 60 s |
+| `stats` (Phase V) | the dashboard numbers | – | 1 | 30 s |
 
 Every write that changes cached data updates or clears it (`@CachePut` / `@CacheEvict`), the cache runs outside the
 transaction (a hit needs no DB connection), and `GET /api/cache-stats` (ADMIN) shows hits, misses and evictions.
+Phase V: every hot cache is `@Cacheable(sync = true)`, so when an entry is missing under load only **one** request
+computes it and the others wait for that result, instead of all running the same query (the cache stampede the
+baseline found on popular posts).
 
 ---
 
-## 7. Testing
+## 7. Performance and profiling (Phase V)
+
+Everything is in [`Docs/perf`](Docs/perf), as HTML pages that open in any browser, offline:
+
+| File | What it shows |
+|---|---|
+| [`baseline-report.html`](Docs/perf/baseline-report.html) | Phase IV code under 100 / 500 / 1,000 users: latency, throughput and failures per endpoint, CPU of the app and MySQL, heap, thread states, thread dumps, VisualVM screenshots, the four bottlenecks (story 1.2) |
+| [`final-report.html`](Docs/perf/final-report.html) | before / after at every level, VisualVM before / after, thread pool tuning, concurrent writes, algorithm benchmarks, methodology (story 5.2) |
+| [`jmeter/<run>/index.html`](Docs/perf/jmeter) | JMeter's own dashboard per run: [baseline-100](Docs/perf/jmeter/baseline-100/index.html), [baseline-500](Docs/perf/jmeter/baseline-500/index.html), [baseline-1000](Docs/perf/jmeter/baseline-1000/index.html), [after-100](Docs/perf/jmeter/after-100/index.html), [after-500](Docs/perf/jmeter/after-500/index.html), [after-1000](Docs/perf/jmeter/after-1000/index.html); the shared scripts and styles are in `jmeter/lib` |
+| `blog-load.jmx`, `blog-writes.jmx` | the JMeter plans (read load; many users commenting on one post) |
+| `run-load.ps1`, `run-writes.ps1`, `sample-resources.ps1` | run a plan from the command line; sample CPU, heap and threads during a run |
+
+The two reports are single files (screenshots and charts inside). On GitHub, download them or the folder and open them
+locally: GitHub shows HTML files as source.
+
+### Results (same load, data, machine and JVM; 1–2 s pause per user between requests)
+
+| Users | Requests / s before → after | Average before → after | p90 before → after | Failed before → after | MySQL CPU before → after |
+|---:|---|---|---|---|---|
+| 100 | 25.7 → **53.1** | 1.6 s → **6 ms** | 5.2 s → **6 ms** | 0% → 0% | 56% → **0.3%** |
+| 500 | 28.6 → **266.4** | 12.0 s → **4 ms** | 24.5 s → **4 ms** | 4.5% → **0%** | 62% → **1.3%** |
+| 1,000 | 40.6 → **530.6** | 17.4 s → **5 ms** | 30 s → **10 ms** | 21% → **0%** | 64% → **2.7%** |
+
+The baseline's bottleneck: heavy queries kept MySQL busy and every request queued for one of 10 database connections
+(190 of 200 request threads waiting). After Phase V no request thread waits for a connection; with the users' pauses,
+the throughput now follows the load. Without pauses (saturation), the optimized app serves about **2,400–2,600 requests
+per second** (baseline: ~40). Algorithms (median, same JVM): statistics 634 → 289 ms (parallel queries), top 10 of
+100,000 scores 29 → 0.9 ms (min-heap), moderation with 1,000 banned words 196 → 30 ms, 200,000 comments moderated
+34 → 7 ms (parallel stream).
+
+### Bottlenecks found and how they were fixed
+
+| # | Bottleneck (baseline report) | Fix | Where |
+|---|---|---|---|
+| B1 | 10 database connections for 200 request threads; MySQL CPU at 56–64% | caches in front of the heavy reads, 20 connections (measured), counts merged into fewer queries | `CacheConfig`, `PostService`, `CommentService`, `application.properties` |
+| B2 | `/api/stats`: 8 queries one after another on the request thread | 5 queries in parallel on the analytics pool, async controller, 30 s cache with `sync = true` | `StatsService`, `StatsController`, `AsyncConfig` |
+| B3 | popular posts: every request recomputed an expired entry at once (cache stampede) | `@Cacheable(sync = true)` on every hot cache: one request computes, the others wait | `PostService`, `CommentService` |
+| B4 | post list, summaries, search and comment pages never cached | short-lived caches (30–60 s) emptied by the writes that change them | `CacheConfig`, `PostService`, `CommentService` |
+| – | console logging used 26% of the app's CPU under load | access log written by an `AsyncAppender` off the request thread | `logback-spring.xml` |
+
+### Thread pool tuning (story 3.2)
+
+Saturation runs (1,000 users, no pause, 300 s), one setting changed at a time:
+
+| Tomcat threads | DB connections | Requests / s | Average | p99 | Failed | Machine CPU |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 | 10 | 2,341 | 330 ms | 2,266 ms | 0.95% | 78% |
+| **200** | **20** | **2,568** (repeat: 2,379) | **314 ms** | **1,397 ms** | **0%** | **68%** |
+| 200 | 40 | 2,033 | 382 ms | 1,297 ms | 0% | 84% |
+| 50 | 20 | 2,118 | 356 ms | 728 ms | 0% | 79% |
+| 400 | 20 | 2,078 | 355 ms | 1,960 ms | 1.17% | 87% |
+| virtual threads | 20 | 1,823 | 446 ms | 2,958 ms | 0% | 91% |
+
+**Chosen: 200 Tomcat threads (the default) and 20 connections** (`server.tomcat.threads.max`,
+`spring.datasource.hikari.maximum-pool-size`): the most requests per second, no failures, the lowest CPU. More
+connections only make queries compete for MySQL's CPU; more threads add memory and context switches.
+
+Notification pool, 200 users × 10 comments on one post, each delivery taking 200 ms:
+
+| Core / max threads | Comments saved / lost | Comment request average | Last notification after the load |
+|---|---|---:|---:|
+| 1 / 1 | 2,000 / 0 | 378 ms | 208.9 s |
+| 2 / 4 | 2,000 / 0 | 258 ms | 49.7 s |
+| **8 / 16** | **2,000 / 0** | **205 ms** | **11.5 s** |
+
+**Chosen: 8 / 16, queue 1,000** (`app.async.notifications.*`). Delivery is mostly waiting, so more threads drain the
+backlog faster; when the queue is full the request thread delivers itself (`CallerRunsPolicy`), so nothing is lost.
+
+### Profiling workflow
+
+1. **Data.** `blog_db` holds about 100k posts, 400k comments and 200k reviews (two seed sets with a fixed random
+   seed); users `perfuser1` … `perfuser1000` share the password `password123` (local test data only).
+2. **Start the app with JMX** (local only), so VisualVM can show CPU as well as memory and threads:
+   ```powershell
+   java "-Dcom.sun.management.jmxremote.port=9010" "-Dcom.sun.management.jmxremote.rmi.port=9010" "-Dcom.sun.management.jmxremote.host=127.0.0.1" "-Djava.rmi.server.hostname=127.0.0.1" "-Dcom.sun.management.jmxremote.authenticate=false" "-Dcom.sun.management.jmxremote.ssl=false" -jar target\blog-0.0.1-SNAPSHOT.jar
+   ```
+   In IntelliJ, put the same `-D...` options in the run configuration's VM options and turn off "launch optimization"
+   (`-XX:TieredStopAtLevel=1` makes the app slower than in production).
+3. **VisualVM** (2.2.1, needs JDK 8–25): *File → Add JMX Connection* `localhost:9010`, then the **Monitor** (CPU, heap,
+   classes, threads), **Threads** (states over time) and **Sampler** (CPU per method; use it, not the Profiler, which
+   slows the app down) tabs.
+4. **Load** with JMeter 5.6.3 (command-line mode, never the GUI for load):
+   ```powershell
+   .\Docs\perf\run-load.ps1 -Users 1000 -RampUp 120 -Duration 300 -Port 8080 -Name my-run
+   ```
+   It writes `target\perf-results\my-run.jtl`, the log and JMeter's HTML dashboard (`my-run-report\index.html`), and
+   never overwrites an earlier run.
+5. **While it runs:** `.\Docs\perf\sample-resources.ps1 -AppPid <pid> -Out target\perf-results\my-run-resources.csv`
+   records the CPU of the app, MySQL and the machine, heap and threads every ~6 s; `jcmd <pid> Thread.print` shows what
+   every request thread is doing (waiting in `HikariPool.getConnection` = the connection pool is the bottleneck).
+6. **Metrics:** `GET /actuator/metrics/http.server.requests` (percentiles), `executor.*` (the thread pools),
+   `hikaricp.connections.*`, `cache.gets`, `blog.method.duration`; one summary line per minute in `logs/metrics.log`.
+7. **Writes:** `.\Docs\perf\run-writes.ps1 -Users 200 -Comments 10 -Port 8080` — many users comment on one post at once;
+   it counts the comments before and after (no comment may be lost).
+8. **Benchmarks:** `./mvnw test -Dtest=AlgorithmBenchmarkTest -Dbenchmark=true` (old vs new algorithms) and
+   `./mvnw test -Dtest=StatsBenchmarkTest -Dbenchmark=true -Dspring.datasource.url=jdbc:mysql://localhost:3306/blog_db`.
+
+---
+
+## 8. Testing
 
 ```bash
 ./mvnw test
 ```
-This runs **210 tests**: integration tests against the real MySQL
+This runs **250 tests** (2 opt-in benchmarks are skipped unless `-Dbenchmark=true`): integration tests against the real MySQL
 database `blog_test` with real signed JWTs, plus fast unit tests. MySQL must be running and `DB_PASSWORD` set.
 
 | Test class | What it checks |
@@ -519,17 +655,25 @@ database `blog_test` with real signed JWTs, plus fast unit tests. MySQL must be 
 | `RoleSchemaTest`, `PasswordHashingTest`, `AdminAccountInitializerTest` | roles table and its startup insert, BCrypt, the first admin account |
 | `ApiTest` | every endpoint's behaviour (status codes, JSON shape, paging, strict validation) as a logged-in user |
 | `RepositoryTest`, `TransactionTest`, `QueryOptimizationTest`, `CacheTest`, `SoftDeleteTest`, `CustomValidatorsTest` | the Phase III data layer: queries, transactions, N+1 guard, caching, soft delete, custom validators |
+| `StatsTest` (Phase V) | statistics counts, 5 queries on the analytics pool, the 30 s dashboard cache, the async endpoint |
+| `NotificationTest` (Phase V) | delivered on a `notify-*` thread after the commit; nothing for a rolled-back or own comment; the request does not wait for a slow delivery |
+| `ThreadSafetyTest` (Phase V) | 32 threads at once, each test 5 times: no lost view while the flush runs, the inbox keeps exactly 50, trending counts every view |
+| `ConcurrentWritesTest` (Phase V) | 20 users × 10 comments at once → 200 saved and 200 notifications; 10 editors on one version → 1 saved, 9 conflicts; 10 identical reviews → 1 stored |
+| `AlgorithmTest`, `ActuatorTest` (Phase V) | top-k equals a full sort, whole-word moderation; health public, metrics ADMIN only |
+| `AlgorithmBenchmarkTest`, `StatsBenchmarkTest` (Phase V, opt-in) | before/after timings, run with `-Dbenchmark=true` (see 7) |
 
 ---
 
-## 8. Project structure
+## 9. Project structure
 
 ```
 src/main/java/com/blogPlatform/III/blog
-├── aop/             PerformanceAspect: times every service / repository call;
-│                    SecurityEventAspect: writes the security log around the methods where the events happen,
-│                    counts them and builds the security report
-├── config/          CacheConfig, ClockConfig, OpenApiConfig, PasswordConfig (BCrypt)
+├── activity/        Phase V: PostViewCounter (views, batched writes), TrendingService (activity index), TopK (min-heap)
+├── aop/             PerformanceAspect: times every service / repository call (log + Micrometer timer);
+│                    MetricsReporter: one metrics line per minute; SecurityEventAspect: writes the security log
+│                    around the methods where the events happen, counts them and builds the security report
+├── config/          AsyncConfig + AsyncProperties (the thread pools), CacheConfig, ClockConfig, OpenApiConfig, PasswordConfig
+├── notification/    Phase V: events, NotificationService (@Async after commit), NotificationInbox, channels
 ├── controller/      REST endpoints, incl. AuthController and AdminSecurityController; CsrfDemoController (the /csrf-demo page)
 ├── dto/request/     what clients send (records + Bean Validation)
 ├── dto/response/    what the API returns (ApiResponse, TokenResponse, SecurityReport, ...)
@@ -552,12 +696,61 @@ src/main/resources
 ├── application-google.properties   the Google client (profile "google")
 ├── data.sql                        the three roles, inserted at startup when missing
 ├── static/index.html               the root page = sign-in page (form, Google button, welcome)
-└── logback-spring.xml              logs/security.log, logs/access.log (daily files, 30 days kept)
+└── logback-spring.xml              logs/security.log, logs/access.log (async), logs/metrics.log (daily, 30 days kept)
+Docs/perf                           Phase V: HTML reports, JMeter dashboards (jmeter/), JMeter plans, scripts
+Docs/explained                      Phase V: each phase explained code by code (what, where, why)
+postman/                            Postman collections: Phase IV API, Phase V baseline and performance checks
 ```
 
-## 9. More documentation
+## 10. More documentation
 
 | Document | Content |
 |---|---|
-| [`phases.md`](phases.md) | the nine phases of Phase IV, built from the user stories, with their tasks |
+| [`phases.md`](phases.md) | the ten phases of Phase V, one per user story, with their tasks |
+| [`Docs/explained`](Docs/explained/README.md) | each phase explained code by code: what, where and why; what the baseline and "after" are and how they were measured |
+| [`Docs/perf`](Docs/perf) | baseline and final performance reports (HTML), JMeter dashboards (HTML), JMeter plans and scripts |
 | [`Docs/erd.png`](Docs/erd.png) | the database: users, roles, user_roles, posts, tags, comments, reviews |
+
+---
+
+## 11. Commits and history
+
+### Commit message convention
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+type(scope): short description in the imperative, lower case, no period
+
+Body: what changed and why, wrapped at 72 characters. Measured numbers,
+trade-offs and the tests that cover the change go here.
+```
+
+| Type | Used for |
+|---|---|
+| `feat` | a new feature or endpoint |
+| `fix` | a bug fix |
+| `perf` | a change that makes something faster without changing behaviour |
+| `refactor` | code restructured, same behaviour |
+| `test` | tests only |
+| `docs` | documentation, reports |
+| `build` / `chore` | dependencies, build files, housekeeping |
+
+The scope names the area: `async`, `notification`, `activity`, `cache`, `moderation`, `metrics`, `perf`, `auth`, ...
+
+### Phase V commits
+
+Each commit compiles and passes the tests on its own:
+
+| # | Commit | Contains |
+|---|---|---|
+| 1 | `feat(async): run statistics queries in parallel on bounded pools` | `AsyncConfig` (3 pools), `StatsService` (5 parallel queries, timeout, 30 s cache), async `StatsController`, merged count queries, Tomcat / connection pool sizes, `StatsTest`, `StatsBenchmarkTest` |
+| 2 | `feat(notification): notify post authors asynchronously after commit` | events, `NotificationService` (`@Async` after commit), `NotificationInbox`, channels, `GET/DELETE /api/notifications`, `NotificationTest`, `ConcurrentWritesTest` |
+| 3 | `feat(activity): lock-free view counter and top-k trending posts` | `PostViewCounter` (`ConcurrentHashMap` + `LongAdder`, batched writes), `TrendingService`, `TopK`, `/api/posts/trending`, `/api/posts/{id}/views`, `ThreadSafetyTest` |
+| 4 | `perf(cache): cache hot list reads and prevent cache stampedes` | 4 new caches (post list, summaries, search, comment pages), `sync = true` on every hot cache, the evictions, `CacheTest` |
+| 5 | `perf(moderation): whole-word matching, algorithm picked by list size` | adaptive `ContentModerator`, moderated comments, `AlgorithmTest`, `AlgorithmBenchmarkTest` |
+| 6 | `feat(metrics): expose Actuator metrics and write a metrics log` | Actuator + Micrometer, method timers, `MetricsReporter`, async access log, `ActuatorTest` |
+| 7 | `docs(perf): add load-test plans, HTML reports and Phase V docs` | JMeter plans and scripts, HTML reports and dashboards, Postman collections, README, `phases.md`, `Docs/explained` |
+
+Earlier phases: Phase III (data access) and Phase IV (security) are in the history below these commits
+(`git log --oneline`).
