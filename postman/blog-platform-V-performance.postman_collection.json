@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Blogging Platform V - performance",
-    "description": "Phase V, user story 5.2: the improvements shown in Postman runs.\n\nRun the whole collection in order (Collection Runner), against the optimized app on baseUrl (default http://localhost:8080):\n1. \"0 Setup\" logs in as a seeded user (perfuser1 / password123) and picks the posts.\n2. \"1 Hot endpoints\" calls every endpoint of the load test twice: the first call may fill a cache, the second must answer within the time limit (variable maxMs, default 300 ms). Before Phase V several of these took seconds already at 100 users.\n3. \"2 Phase V features\" shows trending posts, view counts, asynchronous statistics, the health check and the asynchronous notification of a post's author.\n\nFor load and throughput use JMeter (Docs/perf/run-load.ps1); this collection shows single-request behaviour.",
+    "description": "Phase V, user story 5.2: the improvements shown in Postman runs.\n\nRun the whole collection in order (Collection Runner), against the optimized app on baseUrl (default http://localhost:8080):\n1. \"0 Setup\" logs in as a seeded user (perfuser1 / password123) and picks the posts.\n2. \"1 Hot endpoints\" calls every endpoint of the load test twice: the first call may fill a cache, the second must answer within the time limit (variable maxMs, default 300 ms). Before Phase V several of these took seconds already at 100 users.\n3. \"2 Phase V checks\" reads one post (served from the cache) and calls the public health check of Actuator.\n\nFor load and throughput use JMeter (Docs/perf/run-load.ps1); this collection shows single-request behaviour.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -57,29 +57,12 @@
       ]
     },
     {
-      "name": "2 Phase V features",
+      "name": "2 Phase V checks",
       "item": [
         {
-          "name": "Read a post (counts a view)",
+          "name": "Read a post (cached after the first call)",
           "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('status 200', () => pm.response.to.have.status(200));"] } }],
           "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/posts/{{postId}}", "host": ["{{baseUrl}}"], "path": ["api", "posts", "{{postId}}"] } }
-        },
-        {
-          "name": "Its view count (stored + counted in memory)",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 200', () => pm.response.to.have.status(200));",
-            "pm.test('at least the view just made', () => pm.expect(pm.response.json().data.views).to.be.at.least(1));"
-          ] } }],
-          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/posts/{{postId}}/views", "host": ["{{baseUrl}}"], "path": ["api", "posts", "{{postId}}", "views"] } }
-        },
-        {
-          "name": "Trending posts (min-heap top k)",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 200', () => pm.response.to.have.status(200));",
-            "const top = pm.response.json().data;",
-            "pm.test('ranked by score, highest first', () => { for (let i = 1; i < top.length; i++) pm.expect(top[i - 1].score).to.be.at.least(top[i].score); });"
-          ] } }],
-          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/posts/trending?limit=5", "host": ["{{baseUrl}}"], "path": ["api", "posts", "trending"], "query": [{ "key": "limit", "value": "5" }] } }
         },
         {
           "name": "Health (public)",
@@ -88,76 +71,6 @@
             "pm.test('UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
           ] } }],
           "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/actuator/health", "host": ["{{baseUrl}}"], "path": ["actuator", "health"] } }
-        },
-        {
-          "name": "Who wrote the busy post",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 200', () => pm.response.to.have.status(200));",
-            "const author = pm.response.json().data.authorUsername;",
-            "pm.collectionVariables.set('authorUsername', author);",
-            "pm.collectionVariables.set('commenter', author === 'perfuser2' ? 'perfuser3' : 'perfuser2');"
-          ] } }],
-          "request": { "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/posts/{{busyPostId}}", "host": ["{{baseUrl}}"], "path": ["api", "posts", "{{busyPostId}}"] } }
-        },
-        {
-          "name": "Log in as that author",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 200', () => pm.response.to.have.status(200));",
-            "pm.collectionVariables.set('authorToken', pm.response.json().data.accessToken);"
-          ] } }],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{authorUsername}}\",\n  \"password\": \"{{password}}\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
-          }
-        },
-        {
-          "name": "Log in as another reader",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 200', () => pm.response.to.have.status(200));",
-            "pm.collectionVariables.set('commenterToken', pm.response.json().data.accessToken);"
-          ] } }],
-          "request": {
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"username\": \"{{commenter}}\",\n  \"password\": \"{{password}}\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
-          }
-        },
-        {
-          "name": "Empty the author's notifications",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('status 200', () => pm.response.to.have.status(200));"] } }],
-          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{authorToken}}", "type": "string" }] }, "method": "DELETE", "header": [], "url": { "raw": "{{baseUrl}}/api/notifications", "host": ["{{baseUrl}}"], "path": ["api", "notifications"] } }
-        },
-        {
-          "name": "The reader comments (answers without waiting for the delivery)",
-          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
-            "pm.test('status 201', () => pm.response.to.have.status(201));",
-            "pm.test(`answers before the 200 ms delivery would end (took ${pm.response.responseTime} ms)`, () => pm.expect(pm.response.responseTime).to.be.below(1000));"
-          ] } }],
-          "request": {
-            "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{commenterToken}}", "type": "string" }] },
-            "method": "POST",
-            "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\n  \"content\": \"Clear and useful, thanks!\"\n}" },
-            "url": { "raw": "{{baseUrl}}/api/posts/{{busyPostId}}/comments", "host": ["{{baseUrl}}"], "path": ["api", "posts", "{{busyPostId}}", "comments"] }
-          }
-        },
-        {
-          "name": "The author's notification has arrived (asynchronously)",
-          "event": [
-            { "listen": "prerequest", "script": { "type": "text/javascript", "exec": ["// give the notify-* thread time for the simulated 200 ms delivery", "setTimeout(() => {}, 1000);"] } },
-            { "listen": "test", "script": { "type": "text/javascript", "exec": [
-              "pm.test('status 200', () => pm.response.to.have.status(200));",
-              "const latest = pm.response.json().data[0];",
-              "pm.test('a COMMENT notification from the reader', () => {",
-              "  pm.expect(latest.type).to.eql('COMMENT');",
-              "  pm.expect(latest.message).to.include(pm.collectionVariables.get('commenter') + ' commented on your post');",
-              "});"
-            ] } }
-          ],
-          "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{authorToken}}", "type": "string" }] }, "method": "GET", "header": [], "url": { "raw": "{{baseUrl}}/api/notifications", "host": ["{{baseUrl}}"], "path": ["api", "notifications"] } }
         }
       ]
     }
@@ -169,10 +82,6 @@
     { "key": "busyPostId", "value": "50038" },
     { "key": "maxMs", "value": "300" },
     { "key": "token", "value": "" },
-    { "key": "postId", "value": "" },
-    { "key": "authorUsername", "value": "" },
-    { "key": "authorToken", "value": "" },
-    { "key": "commenter", "value": "" },
-    { "key": "commenterToken", "value": "" }
+    { "key": "postId", "value": "" }
   ]
 }

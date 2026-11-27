@@ -4,7 +4,6 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
-import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
@@ -68,12 +67,6 @@ public class Post {
     @Version
     @Column(name = "version", nullable = false)
     private Long version;
-
-    // written only by PostViewCounter (UPDATE ... view_count + n), never by JPA: if JPA wrote it, saving an edited
-    // post would put back the count it loaded and lose the views flushed in the meantime
-    @ColumnDefault("0")
-    @Column(name = "view_count", nullable = false, insertable = false, updatable = false)
-    private long viewCount;
 
     @OneToMany(mappedBy = "post")
     private List<Comment> comments = new ArrayList<>();

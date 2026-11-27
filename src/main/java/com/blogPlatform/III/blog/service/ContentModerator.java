@@ -28,13 +28,6 @@ public class ContentModerator {
         }
     }
 
-    public void checkComment(String content) throws ContentRejectedException {
-        String word = findBannedWord(content, BANNED_WORDS);
-        if (word != null) {
-            throw new ContentRejectedException("Comment rejected: it contains the banned word '" + word + "'");
-        }
-    }
-
     // banned words in a HashSet, with the shortest and longest length to skip words that can't match
     public record WordList(Set<String> words, int shortest, int longest) {
         public static WordList of(Collection<String> words) {

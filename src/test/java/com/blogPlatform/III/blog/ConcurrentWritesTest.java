@@ -5,9 +5,6 @@ import com.blogPlatform.III.blog.dto.response.PostResponse;
 import com.blogPlatform.III.blog.dto.response.UserResponse;
 import com.blogPlatform.III.blog.entity.PostStatus;
 import com.blogPlatform.III.blog.exception.DuplicateResourceException;
-import com.blogPlatform.III.blog.notification.Notification;
-import com.blogPlatform.III.blog.notification.NotificationChannel;
-import com.blogPlatform.III.blog.notification.NotificationService;
 import com.blogPlatform.III.blog.repository.CommentRepository;
 import com.blogPlatform.III.blog.repository.PostRepository;
 import com.blogPlatform.III.blog.repository.ReviewRepository;
@@ -26,26 +23,20 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-// Phase V, stories 2.2 and 3.1: many writers at the same moment on the real database (committed, not rolled back).
+// Phase V, story 2.2: many writers at the same moment on the real database (committed, not rolled back).
 // No write may be lost, and no conflict may be resolved silently.
 @SpringBootTest
 @ActiveProfiles("test")
 class ConcurrentWritesTest {
 
-    static final Set<Long> NOTIFIED_COMMENTS = ConcurrentHashMap.newKeySet();
-    static boolean registered;
-
     @Autowired UserService userService;
     @Autowired PostService postService;
     @Autowired CommentService commentService;
     @Autowired ReviewService reviewService;
-    @Autowired NotificationService notificationService;
     @Autowired CommentRepository commentRepository;
     @Autowired ReviewRepository reviewRepository;
     @Autowired PostRepository postRepository;
@@ -58,19 +49,6 @@ class ConcurrentWritesTest {
     @BeforeEach
     void setUp() throws Exception {
         cleanUp();
-        if (!registered) {
-            // counts every comment notification, whatever its text
-            notificationService.register(new NotificationChannel() {
-                @Override
-                public void deliver(Notification notification) {
-                    if ("COMMENT".equals(notification.type())) {
-                        NOTIFIED_COMMENTS.add(notification.id());
-                    }
-                }
-            });
-            registered = true;
-        }
-        NOTIFIED_COMMENTS.clear();
         author = userService.register(new UserRequest("author", "author@test.com", "secret123"));
         post = postService.create(author.id(), new PostRequest("Busy post", "Text", PostStatus.PUBLISHED, null));
     }
@@ -83,7 +61,7 @@ class ConcurrentWritesTest {
     }
 
     @Test
-    void manyUsersComment_atTheSameTime_noCommentAndNoNotificationIsLost() throws Exception {
+    void manyUsersComment_atTheSameTime_noCommentIsLost() throws Exception {
         int threads = 20;
         int commentsEach = 10;
         List<UserResponse> readers = new ArrayList<>();
@@ -98,11 +76,6 @@ class ConcurrentWritesTest {
         });
 
         assertEquals(threads * commentsEach, commentRepository.countByPostId(post.id()));
-        long deadline = System.currentTimeMillis() + 10_000;
-        while (NOTIFIED_COMMENTS.size() < threads * commentsEach && System.currentTimeMillis() < deadline) {
-            Thread.sleep(20);
-        }
-        assertEquals(threads * commentsEach, NOTIFIED_COMMENTS.size());
     }
 
     @Test

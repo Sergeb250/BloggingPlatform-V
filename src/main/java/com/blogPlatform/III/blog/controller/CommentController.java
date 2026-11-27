@@ -5,7 +5,6 @@ import com.blogPlatform.III.blog.dto.request.CommentUpdateRequest;
 import com.blogPlatform.III.blog.dto.response.ApiResponse;
 import com.blogPlatform.III.blog.dto.response.CommentResponse;
 import com.blogPlatform.III.blog.dto.response.PageResponse;
-import com.blogPlatform.III.blog.exception.ContentRejectedException;
 import com.blogPlatform.III.blog.security.AuthUser;
 import com.blogPlatform.III.blog.service.CommentService;
 import com.blogPlatform.III.blog.validation.ValidPageable;
@@ -32,14 +31,13 @@ public class CommentController {
     private final CommentService commentService;
 
     @Operation(summary = "Add a comment (any logged-in user)",
-            description = "The comment is written by the logged-in user (from the token). The post's author is "
-                    + "notified asynchronously. 400: invalid body or banned word. 404: post not found.")
+            description = "The comment is written by the logged-in user (from the token). "
+                    + "400: invalid body. 404: post not found.")
     @PreAuthorize("isAuthenticated()")
     @PostMapping
     public ResponseEntity<ApiResponse<CommentResponse>> add(@PathVariable @Positive Long postId,
                                                             @AuthenticationPrincipal AuthUser me,
-                                                            @Valid @RequestBody CommentRequest request)
-            throws ContentRejectedException {
+                                                            @Valid @RequestBody CommentRequest request) {
         return ApiResponse.created("Comment added successfully", commentService.add(postId, me.id(), request));
     }
 
@@ -63,14 +61,12 @@ public class CommentController {
 
     @Operation(summary = "Edit a comment (its writer, ADMIN)",
             description = "Send the version you read (optimistic locking). 403: not your comment. "
-                    + "400: banned word. 404: comment not found on this post. "
-                    + "409: someone changed the comment since you read it.")
+                    + "404: comment not found on this post. 409: someone changed the comment since you read it.")
     @PreAuthorize("hasRole('ADMIN') or @ownership.isCommentAuthor(#postId, #commentId, authentication)")
     @PutMapping("/{commentId}")
     public ResponseEntity<ApiResponse<CommentResponse>> update(@PathVariable @Positive Long postId,
                                                                @PathVariable @Positive Long commentId,
-                                                               @Valid @RequestBody CommentUpdateRequest request)
-            throws ContentRejectedException {
+                                                               @Valid @RequestBody CommentUpdateRequest request) {
         return ApiResponse.ok("Comment updated successfully", commentService.update(postId, commentId, request));
     }
 

@@ -1,6 +1,6 @@
 package com.blogPlatform.III.blog;
 
-import com.blogPlatform.III.blog.activity.TopK;
+import com.blogPlatform.III.blog.util.TopK;
 import com.blogPlatform.III.blog.exception.ContentRejectedException;
 import com.blogPlatform.III.blog.service.ContentModerator;
 import org.junit.jupiter.api.Test;
@@ -12,7 +12,8 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-// Phase V, story 4.1: the new algorithms give the same answers as the simple ones (speed: AlgorithmBenchmarkTest)
+// Phase V, story 4.1: the new algorithms give the same answers as the simple ones (speed: AlgorithmBenchmarkTest).
+// TopK picks the top 5 of the security report; ContentModerator checks every new or edited post.
 class AlgorithmTest {
 
     final ContentModerator moderator = new ContentModerator();
@@ -49,14 +50,21 @@ class AlgorithmTest {
     @Test
     void moderator_noLongerRejectsWordsThatOnlyContainABannedWord() throws Exception {
         moderator.check("Scampi recipe", "Garlic scampi for two");   // Phase IV refused it: "scampi" contains "scam"
-        moderator.checkComment("Great recipe, no spammers here");
+        moderator.check("No spammers here", "Great recipe");
     }
 
     @Test
-    void moderator_checksComments_withTheirOwnMessage() {
-        ContentRejectedException e = assertThrows(ContentRejectedException.class,
-                () -> moderator.checkComment("Visit my casino"));
-        assertEquals("Comment rejected: it contains the banned word 'casino'", e.getMessage());
+    void moderator_bothAlgorithms_giveTheSameAnswer_forAShortAndALongList() {
+        List<String> longList = new ArrayList<>(List.of("spam", "scam", "casino"));
+        for (int i = longList.size(); i < 300; i++) {
+            longList.add("bannedword" + i);
+        }
+        for (List<String> words : List.of(List.of("spam", "scam", "casino"), longList)) {
+            ContentModerator.WordList list = ContentModerator.WordList.of(words);
+            for (String text : List.of("a casino tonight", "scampi and more", "two SCAMS", "nothing here", "spam.")) {
+                assertEquals(ContentModerator.findBannedWord(text, list), ContentModerator.findBannedWordByWalking(text, list));
+            }
+        }
     }
 
     private void assertRejected(String message, String title, String content) {

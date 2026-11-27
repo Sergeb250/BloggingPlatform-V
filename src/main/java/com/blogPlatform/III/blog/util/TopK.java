@@ -1,4 +1,4 @@
-package com.blogPlatform.III.blog.activity;
+package com.blogPlatform.III.blog.util;
 
 import java.util.ArrayList;
 import java.util.Comparator;

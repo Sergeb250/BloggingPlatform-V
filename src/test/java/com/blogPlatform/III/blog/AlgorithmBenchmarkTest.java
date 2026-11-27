@@ -1,6 +1,6 @@
 package com.blogPlatform.III.blog;
 
-import com.blogPlatform.III.blog.activity.TopK;
+import com.blogPlatform.III.blog.util.TopK;
 import com.blogPlatform.III.blog.service.ContentModerator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -50,40 +50,28 @@ class AlgorithmBenchmarkTest {
                     () -> repeat(100, () -> ContentModerator.findBannedWordByScanning(text, words)),
                     () -> repeat(100, () -> ContentModerator.findBannedWordByWalking(text, wordList)));
             if (size == 3 || size == 1_000) {
-                // what production does: Phase IV scan vs the Phase V moderator (scan below 100 words, walk above)
+                // what production does for every new or edited post: Phase IV scan vs the Phase V moderator
+                // (scan below 100 words, walk above)
                 compare("Moderator, Phase IV vs Phase V, " + size + " banned words (x100)", "Phase IV scan",
                         "Phase V adaptive", "ms",
                         () -> repeat(100, () -> ContentModerator.findBannedWordByScanning(text, words)),
                         () -> repeat(100, () -> ContentModerator.findBannedWord(text, wordList)));
             }
         }
-        ContentModerator.WordList realWords = ContentModerator.WordList.of(Set.of("spam", "scam", "casino"));
-
-        // 3. top 10 of 100,000 scores (trending)
-        List<Double> scores = new ArrayList<>();
-        for (int i = 0; i < 100_000; i++) {
-            scores.add(random.nextDouble() * 1_000);
+        // 2. the security report's top 5 endpoints / users: one counter per user, so the list grows with the traffic
+        //    (1,000 users in the load test). Full sort then take 5 (Phase IV) vs a min-heap of 5 (Phase V)
+        for (int counters : new int[]{1_000, 100_000}) {
+            List<Long> counts = new ArrayList<>();
+            for (int i = 0; i < counters; i++) {
+                counts.add((long) random.nextInt(1_000_000));
+            }
+            assertEquals(TopK.largestBySorting(counts, 5, Comparator.naturalOrder()),
+                    TopK.largest(counts, 5, Comparator.naturalOrder()));
+            compare(String.format(Locale.ROOT, "Top 5 of %,d counters (security report)", counters), "full sort",
+                    "min-heap of 5", "ms",
+                    () -> TopK.largestBySorting(counts, 5, Comparator.naturalOrder()),
+                    () -> TopK.largest(counts, 5, Comparator.naturalOrder()));
         }
-        assertEquals(TopK.largestBySorting(scores, 10, Comparator.naturalOrder()),
-                TopK.largest(scores, 10, Comparator.naturalOrder()));
-        compare("Top 10 of 100,000 scores (trending)", "full sort", "min-heap of 10", "ms",
-                () -> TopK.largestBySorting(scores, 10, Comparator.naturalOrder()),
-                () -> TopK.largest(scores, 10, Comparator.naturalOrder()));
-
-        // 4. moderating 200,000 short comments: one thread vs a parallel stream on all cores
-        List<String> comments = new ArrayList<>();
-        for (int i = 0; i < 200_000; i++) {
-            comments.add(randomText(80) + (i % 1_000 == 0 ? " casino" : ""));
-        }
-        long sequentialRejected = comments.stream()
-                .filter(c -> ContentModerator.findBannedWord(c, realWords) != null).count();
-        long parallelRejected = comments.parallelStream()
-                .filter(c -> ContentModerator.findBannedWord(c, realWords) != null).count();
-        assertEquals(sequentialRejected, parallelRejected);
-        compare("Moderate 200,000 comments", "sequential stream", "parallel stream", "ms",
-                () -> comments.stream().filter(c -> ContentModerator.findBannedWord(c, realWords) != null).count(),
-                () -> comments.parallelStream().filter(c -> ContentModerator.findBannedWord(c, realWords) != null)
-                        .count());
 
         Files.createDirectories(OUT.getParent());
         Files.write(OUT, rows);

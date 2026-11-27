@@ -1,31 +1,23 @@
 package com.blogPlatform.III.blog.config;
 
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.AsyncConfigurer;
-import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.web.servlet.config.annotation.AsyncSupportConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadPoolExecutor;
 
-// Three bounded pools, one per kind of work, so one kind can never take the threads of another:
-// - analytics: database queries that run in parallel (StatsService); sized against the connection pool
-// - notifications: fire-and-forget @Async work after a commit (NotificationService)
+// Two bounded pools for the statistics endpoint (bottleneck B2), one per kind of work, so one can never take the
+// threads of the other:
+// - analytics: the statistics queries that run in parallel (StatsService); sized against the connection pool
 // - web: async controllers (CompletableFuture results): the Tomcat request thread is released while they run
-@Slf4j
 @Configuration
-@EnableAsync
 @RequiredArgsConstructor
-public class AsyncConfig implements AsyncConfigurer, WebMvcConfigurer {
+public class AsyncConfig implements WebMvcConfigurer {
 
     public static final String ANALYTICS = "analyticsExecutor";
-    public static final String NOTIFICATIONS = "notificationExecutor";
     public static final String WEB = "webAsyncExecutor";
 
     private final AsyncProperties properties;
@@ -35,26 +27,9 @@ public class AsyncConfig implements AsyncConfigurer, WebMvcConfigurer {
         return pool("analytics-", properties.analytics());
     }
 
-    @Bean(NOTIFICATIONS)
-    public ThreadPoolTaskExecutor notificationExecutor() {
-        return pool("notify-", properties.notifications());
-    }
-
     @Bean(WEB)
     public ThreadPoolTaskExecutor webAsyncExecutor() {
         return pool("web-async-", properties.web());
-    }
-
-    // @Async without a pool name
-    @Override
-    public Executor getAsyncExecutor() {
-        return notificationExecutor();
-    }
-
-    // a void @Async method has no caller to throw to: its failure is logged here
-    @Override
-    public AsyncUncaughtExceptionHandler getAsyncUncaughtExceptionHandler() {
-        return (ex, method, params) -> log.error("Async task {} failed", method.getName(), ex);
     }
 
     @Override

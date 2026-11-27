@@ -9,13 +9,11 @@ import com.blogPlatform.III.blog.entity.Review;
 import com.blogPlatform.III.blog.entity.User;
 import com.blogPlatform.III.blog.exception.DuplicateResourceException;
 import com.blogPlatform.III.blog.exception.ResourceNotFoundException;
-import com.blogPlatform.III.blog.notification.ReviewAddedEvent;
 import com.blogPlatform.III.blog.repository.PostRepository;
 import com.blogPlatform.III.blog.repository.ReviewRepository;
 import com.blogPlatform.III.blog.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +26,6 @@ public class ReviewService {
     private final ReviewRepository reviewRepository;
     private final PostRepository postRepository;
     private final UserRepository userRepository;
-    private final ApplicationEventPublisher events;
 
     @CacheEvict(cacheNames = {CacheConfig.POPULAR_POSTS, CacheConfig.TOP_RATED_POSTS}, allEntries = true)
     @Transactional
@@ -45,12 +42,7 @@ public class ReviewService {
         review.setUser(user);
         review.setRating(request.rating());
         review.setReviewText(request.reviewText());
-        Review saved = reviewRepository.save(review);
-
-        // handled after the commit: the author's notification (async) and the trending index
-        events.publishEvent(new ReviewAddedEvent(post.getId(), post.getTitle(), post.getAuthor().getId(),
-                saved.getId(), user.getId(), user.getUsername(), saved.getRating()));
-        return ReviewResponse.from(saved);
+        return ReviewResponse.from(reviewRepository.save(review));
     }
 
     public PageResponse<ReviewResponse> getByPost(Long postId, Pageable pageable) {

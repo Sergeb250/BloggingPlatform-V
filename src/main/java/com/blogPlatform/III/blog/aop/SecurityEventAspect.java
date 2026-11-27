@@ -10,6 +10,7 @@ import com.blogPlatform.III.blog.security.monitor.LoginAttemptService;
 import com.blogPlatform.III.blog.security.monitor.LoginProtectionProperties;
 import com.blogPlatform.III.blog.security.token.ActiveSessionRegistry;
 import com.blogPlatform.III.blog.security.token.TokenBlacklist;
+import com.blogPlatform.III.blog.util.TopK;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.aspectj.lang.annotation.AfterReturning;
@@ -198,8 +199,11 @@ public class SecurityEventAspect {
                 .toList();
     }
 
+    // the TOP busiest endpoints / users, biggest first. There is one counter per endpoint and per user, so under load
+    // the map holds thousands of entries: a min-heap of size TOP (TopK, O(n log k)) instead of sorting them all
+    // (O(n log n)) to keep 5. BIGGEST_FIRST.reversed() is the "smallest first" order the heap ranks by.
     private static List<CountEntry> top(Map<String, AtomicLong> counts) {
-        return entries(counts, "").sorted(BIGGEST_FIRST).limit(TOP).toList();
+        return TopK.largest(entries(counts, "")::iterator, TOP, BIGGEST_FIRST.reversed());
     }
 
     private static Stream<CountEntry> entries(Map<String, AtomicLong> counts, String prefix) {

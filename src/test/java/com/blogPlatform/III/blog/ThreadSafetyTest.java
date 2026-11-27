@@ -1,114 +1,129 @@
 package com.blogPlatform.III.blog;
 
-import com.blogPlatform.III.blog.activity.PostViewCounter;
-import com.blogPlatform.III.blog.activity.TrendingService;
-import com.blogPlatform.III.blog.dto.response.TrendingPostResponse;
+import com.blogPlatform.III.blog.dto.request.CommentRequest;
+import com.blogPlatform.III.blog.dto.request.PostFilter;
+import com.blogPlatform.III.blog.dto.response.CommentResponse;
+import com.blogPlatform.III.blog.dto.response.PageResponse;
+import com.blogPlatform.III.blog.dto.response.PostResponse;
 import com.blogPlatform.III.blog.entity.Post;
-import com.blogPlatform.III.blog.notification.Notification;
-import com.blogPlatform.III.blog.notification.NotificationInbox;
+import com.blogPlatform.III.blog.entity.PostStatus;
+import com.blogPlatform.III.blog.entity.User;
 import com.blogPlatform.III.blog.repository.PostRepository;
+import com.blogPlatform.III.blog.repository.UserRepository;
+import com.blogPlatform.III.blog.service.CommentService;
+import com.blogPlatform.III.blog.service.PostService;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.cache.CacheManager;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
 
-import java.time.Clock;
-import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.stream.LongStream;
+import java.util.concurrent.CopyOnWriteArrayList;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
-// Phase V, story 3.1: the shared in-memory structures under real contention (no Spring). Each test runs 5 times:
-// a race that shows up only sometimes would fail one of the repetitions.
+// Phase V, stories 3.1 and 1.2 (bottleneck B3): the shared post and comment caches under real contention.
+// The caches are Caffeine maps (built on ConcurrentHashMap); @Cacheable(sync = true) lets one thread compute a missing
+// entry while the others for the same key wait. 32 threads ask for the same uncached page at the same moment: the
+// database must be queried as if one thread had asked, and every thread must get the same, complete answer.
+// Each test runs 5 times: a race that shows up only sometimes would fail one of the runs.
+@SpringBootTest
+@ActiveProfiles("test")
 class ThreadSafetyTest {
 
     static final int THREADS = 32;
+    static final PageRequest FIRST_10 = PageRequest.of(0, 10);
+    static final PostFilter NO_FILTER = new PostFilter(null, null, null, null, null, null);
 
-    @RepeatedTest(5)
-    void viewCounter_losesNoView_whileTheFlushRunsAtTheSameTime() throws Exception {
-        AtomicLong written = new AtomicLong();
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        when(jdbc.batchUpdate(anyString(), anyList())).thenAnswer(call -> {
-            List<Object[]> rows = call.getArgument(1);
-            rows.forEach(row -> written.addAndGet((Long) row[0]));
-            return new int[rows.size()];
-        });
-        PostViewCounter counter = new PostViewCounter(jdbc);
+    @Autowired PostService postService;
+    @Autowired CommentService commentService;
+    @Autowired UserRepository userRepository;
+    @Autowired PostRepository postRepository;
+    @Autowired CacheManager cacheManager;
+    @Autowired EntityManagerFactory entityManagerFactory;
+    @Autowired JdbcTemplate jdbc;
 
-        // 32 threads x 5,000 views on 4 posts, while another thread flushes as fast as it can
-        AtomicBoolean done = new AtomicBoolean();
-        Thread flusher = new Thread(() -> {
-            while (!done.get()) {
-                counter.flush();
-            }
-        });
-        flusher.start();
-        Concurrently.run(THREADS, thread -> {
-            for (int i = 0; i < 5_000; i++) {
-                counter.record((long) (i % 4));
-            }
-        });
-        done.set(true);
-        flusher.join();
-        counter.flush();
+    Statistics statistics;
+    Post post;
 
-        assertEquals(THREADS * 5_000L, written.get());
-        assertEquals(0, LongStream.range(0, 4).map(counter::pending).sum());
+    @BeforeEach
+    void setUp() {
+        cleanUp();
+        statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+
+        User author = new User();
+        author.setUsername("author");
+        author.setEmail("author@test.com");
+        author.setPasswordHash("hash");
+        userRepository.save(author);
+
+        for (int i = 1; i <= 12; i++) {
+            Post p = new Post();
+            p.setAuthor(author);
+            p.setTitle("Post " + i);
+            p.setContent("Text " + i);
+            p.setStatus(PostStatus.PUBLISHED);
+            post = postRepository.save(p);
+        }
+        for (int i = 1; i <= 12; i++) {
+            commentService.add(post.getId(), author.getId(), new CommentRequest("Comment " + i));
+        }
+    }
+
+    @AfterEach
+    void cleanUp() {
+        jdbc.update("DELETE FROM users");
+        jdbc.update("DELETE FROM tags");
+        clearCaches();
     }
 
     @RepeatedTest(5)
-    void inbox_keepsExactlyTheNewest50_whenManyThreadsDeliverAndReadAtOnce() throws Exception {
-        NotificationInbox inbox = new NotificationInbox();
-        AtomicLong ids = new AtomicLong();
+    void postListPage_isComputedOnce_whenManyThreadsMissTheCacheAtOnce() throws Exception {
+        long sqlForOneComputation = sqlFor(() -> postService.search(NO_FILTER, FIRST_10));
+        clearCaches();
+        List<PageResponse<PostResponse>> answers = new CopyOnWriteArrayList<>();
 
-        Concurrently.run(THREADS, thread -> {
-            for (int i = 0; i < 1_000; i++) {
-                inbox.deliver(new Notification(ids.incrementAndGet(), 7L, "COMMENT", 1L, "m", Instant.now()));
-                if (i % 100 == 0) {
-                    assertTrue(inbox.read(7L).size() <= NotificationInbox.MAX_PER_USER);
-                }
-            }
+        statistics.clear();
+        Concurrently.run(THREADS, thread -> answers.add(postService.search(NO_FILTER, FIRST_10)));
+
+        assertEquals(sqlForOneComputation, statistics.getPrepareStatementCount(), "one computation, not " + THREADS);
+        assertEquals(THREADS, answers.size());
+        answers.forEach(answer -> {
+            assertEquals(12, answer.totalElements());
+            assertEquals(10, answer.content().size());
         });
-
-        List<Notification> kept = inbox.read(7L);
-        assertEquals(NotificationInbox.MAX_PER_USER, kept.size());
-        assertEquals(kept.size(), kept.stream().map(Notification::id).distinct().count());
     }
 
     @RepeatedTest(5)
-    void trending_countsEveryView_fromManyThreads() throws Exception {
-        PostRepository posts = mock(PostRepository.class);
-        when(posts.findAllById(anyList())).thenAnswer(call -> {
-            List<Long> ids = call.getArgument(0);
-            return ids.stream().map(ThreadSafetyTest::post).toList();
-        });
-        TrendingService trending = new TrendingService(posts, Clock.systemUTC());
+    void commentPage_isComputedOnce_whenManyThreadsMissTheCacheAtOnce() throws Exception {
+        long sqlForOneComputation = sqlFor(() -> commentService.getByPost(post.getId(), FIRST_10));
+        clearCaches();
+        List<PageResponse<CommentResponse>> answers = new CopyOnWriteArrayList<>();
 
-        // post 1 gets 10 views per thread per round, post 2 gets 1: post 1 must lead with the exact count
-        Concurrently.run(THREADS, thread -> {
-            for (int i = 0; i < 1_000; i++) {
-                for (int v = 0; v < 10; v++) {
-                    trending.recordView(1L);
-                }
-                trending.recordView(2L);
-            }
-        });
+        statistics.clear();
+        Concurrently.run(THREADS, thread -> answers.add(commentService.getByPost(post.getId(), FIRST_10)));
 
-        List<TrendingPostResponse> top = trending.top(2);
-        assertEquals(List.of(1L, 2L), top.stream().map(TrendingPostResponse::postId).toList());
-        assertEquals(THREADS * 10_000L, top.get(0).views());
-        assertEquals(THREADS * 1_000L, top.get(1).views());
+        assertEquals(sqlForOneComputation, statistics.getPrepareStatementCount(), "one computation, not " + THREADS);
+        assertEquals(THREADS, answers.size());
+        answers.forEach(answer -> assertEquals(12, answer.totalElements()));
     }
 
-    private static Post post(Long id) {
-        Post post = new Post();
-        post.setId(id);
-        post.setTitle("Post " + id);
-        return post;
+    private long sqlFor(Runnable read) {
+        clearCaches();
+        statistics.clear();
+        read.run();
+        return statistics.getPrepareStatementCount();
+    }
+
+    private void clearCaches() {
+        cacheManager.getCacheNames().forEach(name -> cacheManager.getCache(name).clear());
     }
 }

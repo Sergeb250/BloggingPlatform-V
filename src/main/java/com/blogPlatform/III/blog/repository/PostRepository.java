@@ -32,9 +32,6 @@ public interface PostRepository extends JpaRepository<Post, Long>, JpaSpecificat
         long getTotal();
     }
 
-    @Query("SELECT p.viewCount FROM Post p WHERE p.id = :id")
-    Optional<Long> findViewCount(@Param("id") Long id);
-
     boolean existsByAuthorIdAndTitle(Long authorId, String title);
 
     @Query("SELECT p.author.id FROM Post p WHERE p.id = :id")

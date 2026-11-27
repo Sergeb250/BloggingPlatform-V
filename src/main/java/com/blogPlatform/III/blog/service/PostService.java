@@ -1,6 +1,5 @@
 package com.blogPlatform.III.blog.service;
 
-import com.blogPlatform.III.blog.activity.PostViewCounter;
 import com.blogPlatform.III.blog.config.CacheConfig;
 import com.blogPlatform.III.blog.dto.request.*;
 import com.blogPlatform.III.blog.dto.response.*;
@@ -43,7 +42,6 @@ public class PostService {
     private final ReviewRepository reviewRepository;
     private final TagService tagService;
     private final ContentModerator contentModerator;
-    private final PostViewCounter viewCounter;
 
     @Caching(evict = {
             @CacheEvict(cacheNames = CacheConfig.TAGS, allEntries = true),
@@ -116,13 +114,6 @@ public class PostService {
     @Cacheable(cacheNames = CacheConfig.POSTS, key = "#id", sync = true)
     public PostResponse getById(Long id) {
         return PostResponse.from(postRepository.findOrThrow(id));
-    }
-
-    // stored views plus the ones counted in memory since the last flush; 404 for a missing post
-    public PostViewsResponse getViews(Long id) {
-        long stored = postRepository.findViewCount(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Post " + id + " not found"));
-        return new PostViewsResponse(id, stored + viewCounter.pending(id));
     }
 
     // MySQL compares FULLTEXT words without case, so "Docker" and "docker" share one entry

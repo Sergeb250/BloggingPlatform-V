@@ -125,7 +125,7 @@ a{color:var(--s1)}
 <div class="card bn"><h3>B3 · Popular posts cache stampede · post retrieval</h3>
 <p><b>Evidence:</b> 677 ms average at 100 users although it is cached; 4 of the 10 connections run the same popular query in the 100-user dump.</p>
 <p><b>Why:</b> the query aggregates ~396k comments and ~200k reviews; the 60 s cache is also emptied by every new comment or review, and when it is empty every concurrent request recomputes it (<code>@Cacheable</code> without <code>sync</code>).</p>
-<p><b>Fix direction:</b> one computation per missing entry (<code>sync = true</code>) on every hot cache; trending from an in-memory index with a top-k heap · <i>Phase 7 (story 4.1)</i>.</p></div>
+<p><b>Fix direction:</b> one computation per missing entry (<code>sync = true</code>) on every hot cache · <i>Phase 7 (story 4.1)</i>.</p></div>
 <div class="card bn"><h3>B4 · Uncached list queries · post retrieval, comment loading</h3>
 <p><b>Evidence:</b> at 100 users: summaries 2,539 ms, post list 2,225 ms, search 2,150 ms, comment pages 1,115 ms–1,627 ms; they form the largest queues for a connection; at 1,000 users search and comment pages time out 41–53% of the time.</p>
 <p><b>Why:</b> no cache; every call needs a connection, a page query and a COUNT for the total (over ~100k posts, all search matches, or a post's comments); summaries add a comment-count subquery per row.</p>
